@@ -1,0 +1,8 @@
+*.png
+apk/
+captures/
+ref/
+tools/
+/target/
+!assets/air7/*.png
+!docs/screenshots/*.png

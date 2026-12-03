@@ -1,0 +1,706 @@
+// Painted controls: pill, icon button, switch, rail, option row, band slider, tile, rows, menus.
+import { Theme, Icons } from "theme.slint";
+
+// The case LED: the one mark for on, selected and connected.
+export component Pill inherits Rectangle {
+    in property <color> tint: Theme.led;
+    width: 14px;
+    height: 4px;
+    border-radius: 2px;
+    background: tint;
+}
+
+export component TipBox inherits Rectangle {
+    in property <string> tip;
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.line;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        Text {
+            text: tip;
+            color: Theme.text;
+            font-size: Theme.body;
+            font-family: Theme.font;
+        }
+    }
+}
+
+// Focus ring shown only when focus came from the keyboard.
+component Ring inherits Rectangle {
+    in property <length> radius: 8px;
+    border-width: 1px;
+    border-color: Theme.dim;
+    border-radius: radius;
+}
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: ta.has-hover && enabled ? Theme.raised : transparent;
+    opacity: enabled ? 1 : Theme.disabled;
+    fs := FocusScope {
+        property <bool> kbd;
+        enabled: root.enabled;
+        focus-gained(r) => { kbd = r == FocusReason.tab-navigation; }
+        focus-lost(r) => { kbd = false; }
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => {
+                fs.kbd = false;
+                root.clicked();
+            }
+        }
+    }
+
+    Image {
+        source: icon;
+        width: 20px;
+        height: 20px;
+        colorize: ta.pressed ? Theme.text : Theme.dim;
+    }
+
+    if fs.has-focus && fs.kbd: Ring { }
+    if tip != "": Tooltip { TipBox { tip: root.tip; } }
+}
+
+export component Switch inherits Rectangle {
+    in-out property <bool> on;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 36px;
+    height: 20px;
+    border-radius: 10px;
+    background: on ? Theme.led-dim : Theme.raised;
+    opacity: enabled ? 1 : Theme.disabled;
+    knob := Rectangle {
+        x: root.on ? 19px : 3px;
+        y: 3px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.on ? Theme.led : Theme.dim;
+        animate x { duration: 120ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
+    }
+
+    function flip() {
+        if (enabled) {
+            on = !on;
+            toggled(on);
+        }
+    }
+    fs := FocusScope {
+        property <bool> kbd;
+        enabled: root.enabled;
+        focus-gained(r) => { kbd = r == FocusReason.tab-navigation; }
+        focus-lost(r) => { kbd = false; }
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                flip();
+                return accept;
+            }
+            return reject;
+        }
+        TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => {
+                fs.kbd = false;
+                flip();
+            }
+        }
+    }
+
+    if fs.has-focus && fs.kbd: Ring { radius: 10px; }
+}
+
+// A text label with a switch at the right. Only the switch is clickable.
+export component SwitchRow inherits Rectangle {
+    in property <string> text;
+    in property <string> tip;
+    in-out property <bool> on;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    height: 28px;
+    Text {
+        x: 0;
+        width: parent.width - 44px;
+        text: root.text;
+        color: Theme.text;
+        opacity: root.enabled ? 1 : Theme.disabled;
+        font-size: Theme.body;
+        font-family: Theme.font;
+        vertical-alignment: center;
+    }
+
+    if tip != "": Tooltip { TipBox { tip: root.tip; } }
+    Switch {
+        x: parent.width - self.width;
+        on <=> root.on;
+        enabled: root.enabled;
+        toggled(v) => { root.toggled(v); }
+    }
+}
+
+// Noise control rail: six stops spread across the width, a hairline track with dots, the pill
+// under the selected one. Click or drag along it, or use the arrow keys.
+export component Rail inherits Rectangle {
+    in property <[string]> stops;
+    in-out property <int> current: -1;
+    in property <bool> enabled: true;
+    in property <length> pad: 14px;
+    callback chosen(int);
+    height: 40px;
+    opacity: enabled ? 1 : Theme.disabled;
+
+    property <length> pill-y: 30px;
+    pure function c(i: int) -> length {
+        i == 0 ? t0.x + t0.width / 2 : i == 1 ? t1.x + t1.width / 2 : i == 2 ? t2.x + t2.width / 2
+        : i == 3 ? t3.x + t3.width / 2 : i == 4 ? t4.x + t4.width / 2 : t5.x + t5.width / 2
+    }
+    pure function nearest(x: length) -> int {
+        x < (c(0) + c(1)) / 2 ? 0 : x < (c(1) + c(2)) / 2 ? 1 : x < (c(2) + c(3)) / 2 ? 2
+        : x < (c(3) + c(4)) / 2 ? 3 : x < (c(4) + c(5)) / 2 ? 4 : 5
+    }
+    function pick(i: int) {
+        if (i != current) {
+            current = i;
+            chosen(i);
+        }
+    }
+
+    Rectangle {
+        x: c(0);
+        y: pill-y;
+        width: c(5) - c(0);
+        height: 1px;
+        background: Theme.line;
+    }
+
+    for i in 6: Rectangle {
+        x: c(i) - 2px;
+        y: pill-y + 0.5px - 2px;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.line;
+    }
+
+    HorizontalLayout {
+        y: 4px;
+        height: 18px;
+        padding-left: pad;
+        padding-right: pad;
+        alignment: space-between;
+        t0 := Text { text: stops[0]; color: current == 0 ? Theme.text : Theme.dim; font-size: Theme.meta; font-family: Theme.font; vertical-alignment: center; }
+        t1 := Text { text: stops[1]; color: current == 1 ? Theme.text : Theme.dim; font-size: Theme.meta; font-family: Theme.font; vertical-alignment: center; }
+        t2 := Text { text: stops[2]; color: current == 2 ? Theme.text : Theme.dim; font-size: Theme.meta; font-family: Theme.font; vertical-alignment: center; }
+        t3 := Text { text: stops[3]; color: current == 3 ? Theme.text : Theme.dim; font-size: Theme.meta; font-family: Theme.font; vertical-alignment: center; }
+        t4 := Text { text: stops[4]; color: current == 4 ? Theme.text : Theme.dim; font-size: Theme.meta; font-family: Theme.font; vertical-alignment: center; }
+        t5 := Text { text: stops[5]; color: current == 5 ? Theme.text : Theme.dim; font-size: Theme.meta; font-family: Theme.font; vertical-alignment: center; }
+    }
+
+    if current >= 0: Pill {
+        x: (ta.pressed ? c(nearest(ta.at)) : c(current)) - 7px;
+        y: pill-y + 0.5px - 2px;
+        animate x { duration: 160ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
+    }
+
+    fs := FocusScope {
+        property <bool> kbd;
+        enabled: root.enabled;
+        focus-gained(r) => { kbd = r == FocusReason.tab-navigation; }
+        focus-lost(r) => { kbd = false; }
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) {
+                pick(current < 0 ? 0 : max(0, current - 1));
+                return accept;
+            }
+            if (e.text == Key.RightArrow) {
+                pick(current < 0 ? 0 : min(5, current + 1));
+                return accept;
+            }
+            return reject;
+        }
+        ta := TouchArea {
+            // where the pointer is along the rail while pressed: the press position, then drags
+            property <length> at;
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) {
+                    fs.kbd = false;
+                    at = self.pressed-x;
+                }
+                if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
+                    pick(nearest(at));
+                }
+            }
+            moved => { at = self.mouse-x; }
+        }
+    }
+
+    if fs.has-focus && fs.kbd: Ring { }
+}
+
+// EQ row: text options side by side, the pill under the selected one. Scrolls sideways by drag
+// or wheel when the names overflow; no scrollbar.
+export component OptionRow inherits Rectangle {
+    in property <[string]> items;
+    in-out property <int> current: -1;
+    in property <bool> enabled: true;
+    callback chosen(int);
+    height: 34px;
+    clip: true;
+    opacity: enabled ? 1 : Theme.disabled;
+
+    property <length> offset: 0;
+    property <length> overflow: max(0, row.preferred-width - root.width);
+    property <length> pill-x: -100px;
+    property <bool> dragged;
+
+    function pick(i: int) {
+        if (i != current) {
+            current = i;
+            chosen(i);
+        }
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        scroll-event(e) => {
+            if (overflow <= 0) {
+                return reject;
+            }
+            offset = clamp(offset - (e.delta-x != 0 ? e.delta-x : e.delta-y) / 4, 0, overflow);
+            return accept;
+        }
+    }
+
+    content := Rectangle {
+        x: -offset;
+        width: row.preferred-width;
+        row := HorizontalLayout {
+            y: 4px;
+            height: 18px;
+            spacing: 22px;
+            alignment: start;
+            for t[i] in items: cell := Rectangle {
+                width: label.preferred-width;
+                label := Text {
+                    text: t;
+                    color: i == root.current ? Theme.text : Theme.dim;
+                    font-size: Theme.meta;
+                    font-family: Theme.font;
+                    vertical-alignment: center;
+                }
+
+                if i == root.current: Rectangle {
+                    init => { root.pill-x = cell.x + cell.width / 2; }
+                    changed width => { root.pill-x = cell.x + cell.width / 2; }
+                }
+                TouchArea {
+                    x: -11px;
+                    y: -4px;
+                    width: parent.width + 22px;
+                    height: 34px;
+                    enabled: root.enabled;
+                    mouse-cursor: pointer;
+                    pointer-event(ev) => {
+                        if (ev.kind == PointerEventKind.down) {
+                            root.dragged = false;
+                        }
+                    }
+                    moved => {
+                        if (abs(self.mouse-x - self.pressed-x) > 4px && overflow > 0) {
+                            root.dragged = true;
+                            root.offset = clamp(root.offset - (self.mouse-x - self.pressed-x), 0, overflow);
+                        }
+                    }
+                    clicked => {
+                        if (!root.dragged) {
+                            pick(i);
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.current >= 0 && root.current < items.length: Pill {
+            x: root.pill-x - 7px;
+            y: 26px - 2px;
+            animate x { duration: 160ms; easing: cubic-bezier(0.33, 1, 0.68, 1); }
+        }
+    }
+
+    fs := FocusScope {
+        property <bool> kbd;
+        enabled: root.enabled;
+        focus-on-click: false;
+        focus-gained(r) => { kbd = r == FocusReason.tab-navigation; }
+        focus-lost(r) => { kbd = false; }
+        key-pressed(e) => {
+            if (items.length > 0 && (e.text == Key.LeftArrow || e.text == Key.RightArrow)) {
+                pick(current < 0 ? 0 : clamp(current + (e.text == Key.RightArrow ? 1 : -1), 0, items.length - 1));
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    if fs.has-focus && fs.kbd: Ring { }
+}
+
+// Thin stepped slider, -5 to 5, value as a figure at the right end.
+export component BandSlider inherits Rectangle {
+    in property <string> name;
+    in-out property <int> value;
+    in property <bool> enabled: true;
+    callback released(int);
+    height: 28px;
+    opacity: enabled ? 1 : Theme.disabled;
+
+    property <length> left: 44px;
+    property <length> right-w: 36px;
+    property <length> x0: left + 7px;
+    property <length> x1: root.width - right-w - 7px;
+    property <length> cy: root.height / 2;
+    property <int> start;
+    property <bool> drag;
+
+    pure function px(v: int) -> length { x0 + (x1 - x0) * (v + 5) / 10 }
+    pure function from-x(x: length) -> int { -5 + clamp(round((x - x0) / max(1px, x1 - x0) * 10), 0, 10) }
+
+    Text {
+        x: 0;
+        width: left;
+        text: name;
+        color: Theme.dim;
+        font-size: Theme.meta;
+        font-family: Theme.font;
+        vertical-alignment: center;
+    }
+
+    Rectangle {
+        x: x0;
+        y: cy - 1px;
+        width: x1 - x0;
+        height: 2px;
+        background: Theme.line;
+    }
+
+    Rectangle {
+        x: min(px(0), px(value));
+        y: cy - 1px;
+        width: abs(px(value) - px(0));
+        height: 2px;
+        background: Theme.led-dim;
+    }
+
+    for v in 11: Rectangle {
+        x: round(px(v - 5) / 1px) * 1px;
+        y: v == 5 ? cy - 5px : cy - 3.5px;
+        width: 1px;
+        height: v == 5 ? 3px : 1.5px;
+        background: Theme.faint;
+    }
+
+    Rectangle {
+        x: px(value) - 7px;
+        y: cy - 7px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.text;
+    }
+
+    Text {
+        x: root.width - right-w;
+        width: right-w;
+        text: value > 0 ? "+" + value : value < 0 ? "\u{2212}" + (-value) : "0";
+        color: Theme.text;
+        font-size: Theme.body;
+        font-family: Theme.font;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+
+    fs := FocusScope {
+        property <bool> kbd;
+        enabled: root.enabled;
+        focus-gained(r) => { kbd = r == FocusReason.tab-navigation; }
+        focus-lost(r) => { kbd = false; }
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
+                if ((e.text == Key.RightArrow && value < 5) || (e.text == Key.LeftArrow && value > -5)) {
+                    value += e.text == Key.RightArrow ? 1 : -1;
+                    released(value);
+                }
+                return accept;
+            }
+            return reject;
+        }
+        TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down) {
+                    fs.kbd = false;
+                    drag = true;
+                    start = value;
+                    value = from-x(self.pressed-x);
+                }
+                if (ev.kind == PointerEventKind.up && drag) {
+                    drag = false;
+                    if (value != start) {
+                        released(value);
+                    }
+                }
+            }
+            moved => {
+                if (drag) {
+                    value = from-x(self.mouse-x);
+                }
+            }
+        }
+    }
+
+    if fs.has-focus && fs.kbd: Ring { }
+}
+
+// Toggle tile: glyph, short caption, LED pill at the top right when on.
+export component Tile inherits Rectangle {
+    in property <image> icon;
+    in property <string> caption;
+    in property <string> tip;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 56px;
+    border-radius: 8px;
+    background: ta.has-hover && enabled ? Theme.line : Theme.raised;
+    opacity: enabled ? 1 : Theme.disabled;
+
+    Image {
+        y: 9px;
+        width: 20px;
+        height: 20px;
+        source: icon;
+        colorize: on ? Theme.text : Theme.dim;
+    }
+
+    Text {
+        x: 4px;
+        y: 31px;
+        width: parent.width - 8px;
+        height: 17px;
+        text: caption;
+        color: on ? Theme.text : Theme.dim;
+        font-size: Theme.meta;
+        font-family: Theme.font;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if on: Pill {
+        x: parent.width - 17px - 7px;
+        y: 10px - 2px;
+    }
+
+    fs := FocusScope {
+        property <bool> kbd;
+        enabled: root.enabled;
+        focus-gained(r) => { kbd = r == FocusReason.tab-navigation; }
+        focus-lost(r) => { kbd = false; }
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => {
+                fs.kbd = false;
+                root.clicked();
+            }
+        }
+    }
+
+    if fs.has-focus && fs.kbd: Ring { }
+    Tooltip { TipBox { tip: root.tip; } }
+}
+
+// Gesture name in dim meta text with the current action under it. Opens a menu on click.
+export component TouchRow inherits Rectangle {
+    in property <string> gesture;
+    in property <string> action;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 48px;
+    border-radius: 8px;
+    background: ta.has-hover && enabled ? Theme.raised : transparent;
+    opacity: enabled ? 1 : Theme.disabled;
+
+    Text {
+        x: 10px;
+        y: 6px;
+        width: parent.width - 20px;
+        height: 16px;
+        text: gesture;
+        color: Theme.dim;
+        font-size: Theme.meta;
+        font-family: Theme.font;
+        vertical-alignment: center;
+    }
+
+    Text {
+        x: 10px;
+        y: 23px;
+        width: parent.width - 20px;
+        height: 19px;
+        text: action != "" ? action : "Not reported";
+        color: action != "" ? Theme.text : Theme.faint;
+        font-size: Theme.body;
+        font-family: Theme.font;
+        vertical-alignment: center;
+    }
+
+    fs := FocusScope {
+        property <bool> kbd;
+        enabled: root.enabled;
+        focus-gained(r) => { kbd = r == FocusReason.tab-navigation; }
+        focus-lost(r) => { kbd = false; }
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        ta := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => {
+                fs.kbd = false;
+                root.clicked();
+            }
+        }
+    }
+
+    if fs.has-focus && fs.kbd: Ring { }
+}
+
+export component DeviceRow inherits Rectangle {
+    in property <string> name;
+    in property <bool> pc;
+    in property <bool> connected;
+    height: 40px;
+    Image {
+        x: 8px;
+        width: 20px;
+        height: 20px;
+        source: pc ? Icons.pc : Icons.phone;
+        colorize: Theme.dim;
+    }
+
+    Text {
+        x: 40px;
+        width: parent.width - 80px;
+        text: name;
+        color: Theme.text;
+        font-size: Theme.body;
+        font-family: Theme.font;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    if connected: Pill {
+        x: parent.width - 17px - 7px;
+        y: parent.height / 2 - 2px;
+    }
+    if connected: Tooltip { TipBox { tip: "Connected"; } }
+}
+
+export struct MenuEntry {
+    text: string,
+    checked: bool,
+    enabled: bool,
+    submenu: bool,
+    separator: bool,
+}
+
+// Menu body: surface fill, hairline border, rows with the pill at the left when checked.
+export component MenuBody inherits Rectangle {
+    in property <[MenuEntry]> entries;
+    callback activated(int);
+    callback hovered(int);
+    out property <length> row-h: 30px;
+    width: 150px;
+    height: vl.preferred-height;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.line;
+    vl := VerticalLayout {
+        padding: 5px;
+        for e[i] in entries: Rectangle {
+            height: e.separator ? 9px : row-h;
+            if e.separator: Rectangle {
+                x: 8px;
+                y: 4px;
+                width: parent.width - 16px;
+                height: 1px;
+                background: Theme.line;
+            }
+            border-radius: 6px;
+            background: ta.has-hover && e.enabled ? Theme.raised : transparent;
+            if e.checked: Pill {
+                x: 9px;
+                y: parent.height / 2 - 2px;
+            }
+            Text {
+                x: 30px;
+                text: e.text;
+                color: e.enabled ? Theme.text : Theme.faint;
+                font-size: Theme.body;
+                font-family: Theme.font;
+                vertical-alignment: center;
+            }
+
+            if e.submenu: Image {
+                x: parent.width - 20px;
+                width: 12px;
+                height: 12px;
+                source: Icons.chevron;
+                colorize: Theme.text;
+            }
+            ta := TouchArea {
+                enabled: e.enabled && !e.separator;
+                changed has-hover => {
+                    if (self.has-hover) {
+                        root.hovered(i);
+                    }
+                }
+                clicked => { root.activated(i); }
+            }
+        }
+    }
+}

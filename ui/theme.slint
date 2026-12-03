@@ -1,0 +1,47 @@
+// Tokens from DESIGN.md. The window is 440 logical pixels wide.
+
+export global Theme {
+    out property <color> page: #141312;
+    out property <color> surface: #1b1a18;
+    out property <color> raised: #252321;
+    out property <color> line: #2e2c29;
+    out property <color> text: #cdc8bf;
+    out property <color> dim: #928c83;
+    out property <color> faint: #655f58;
+    out property <color> led: #62b86a;
+    out property <color> led-dim: #27402b;
+    out property <color> amber: #c8965a;
+    out property <float> disabled: 0.4;
+
+    // 10pt body, 9pt meta, 20pt figures at 96 dpi
+    out property <length> body: 13.333px;
+    out property <length> meta: 12px;
+    out property <length> figure: 26.667px;
+    // ascent and descent of the figure and body fonts, as fractions of the size (Segoe UI metrics)
+    out property <float> ascent: 1.079;
+    out property <float> descent: 0.251;
+
+    in-out property <string> font: "Segoe UI Variable Text";
+    in-out property <string> display-font: "Segoe UI Variable Display";
+    in-out property <int> figure-weight: 600;
+}
+
+export global Icons {
+    out property <image> refresh: @image-url("icons/refresh.svg");
+    out property <image> more: @image-url("icons/more.svg");
+    out property <image> back: @image-url("icons/back.svg");
+    out property <image> bolt: @image-url("icons/bolt.svg");
+    out property <image> pc: @image-url("icons/pc.svg");
+    out property <image> phone: @image-url("icons/phone.svg");
+    out property <image> touch: @image-url("icons/touch.svg");
+    out property <image> devices: @image-url("icons/devices.svg");
+    out property <image> chevron: @image-url("icons/chevron.svg");
+    out property <[image]> tiles: [
+        @image-url("icons/game.svg"),
+        @image-url("icons/hd.svg"),
+        @image-url("icons/boost.svg"),
+        @image-url("icons/dual.svg"),
+        @image-url("icons/autoplay.svg"),
+        @image-url("icons/answer.svg"),
+    ];
+}
