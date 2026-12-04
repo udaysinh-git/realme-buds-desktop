@@ -50,8 +50,7 @@ either system, so expect fixes the first time someone tries it.
 
 ## Get it
 
-Release builds for all three systems come from the `release` workflow in GitHub Actions. Each
-download has the program and an `assets/air7` folder with the product photos; keep them together.
+Download the program for your system from the [latest release](https://github.com/udaysinh-git/realme-buds-desktop/releases/latest). It is a single file with the product photos built in. Pair the buds with the computer first, then start it. On Linux and macOS, make it executable first with `chmod +x`.
 
 To build it yourself you need stable Rust. On Windows either the MSVC or the GNU toolchain works.
 
@@ -96,11 +95,9 @@ previews again, run `unlinked --preview <dir>` and copy the ones you want.
 
 ## Product photos
 
-The photos are read from `assets/air7/` next to the executable, or from `assets/air7` in the repo when
-run with cargo. Only the files the current state and buds colour need are decoded,
-at display size, and they are freed when the window closes. The release builds from GitHub Actions
-ship `assets/air7` next to the binary. If the folder is missing the window draws simple shapes in
-their place.
+The photos in `assets/air7/` are built into the program. Only the ones the current state and buds
+colour need are decoded, at display size, and they are freed when the window closes. An
+`assets/air7` folder next to the program replaces the built-in set.
 
 ## Settings
 

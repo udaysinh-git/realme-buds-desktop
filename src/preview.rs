@@ -88,7 +88,7 @@ pub fn run(dir: &Path, scale: f32, no_assets: bool) -> Result<(), String> {
         .map_err(|e| format!("{e:?}"))?;
     let ui = MainWindow::new().map_err(|e| e.to_string())?;
     crate::fonts::apply(&ui.global::<crate::Theme>());
-    let mut photos = Photos::new(if no_assets { None } else { crate::photos::find_assets() });
+    let mut photos = if no_assets { Photos::none() } else { Photos::new(crate::photos::find_assets()) };
     let tag = if no_assets { "_fallback" } else { "" };
     let mut extra = Extra { colour: DEFAULT_COLOUR, find_on: false, scale };
 

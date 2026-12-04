@@ -1,8 +1,10 @@
-//! Product photos from assets/air7, decoded on demand at display size, dimmed, and cached only
-//! while the window is open. Falls back to drawn shapes when the files are missing.
+//! Product photos, built into the binary from assets/air7 (an assets/air7 folder next to the
+//! executable overrides them). Decoded on demand at display size, dimmed, and cached only while
+//! the window is open. The embedded bytes stay in the read-only image and are only paged in when a
+//! photo is decoded. Falls back to drawn shapes when photos are turned off.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
@@ -14,17 +16,29 @@ pub const DEFAULT_COLOUR: u8 = 8;
 /// product photos are drawn at this opacity over the page colour
 pub const PHOTO_OPACITY: f32 = 0.78;
 
-/// assets/air7 next to the executable (release zips), or in the repo when run with cargo.
+macro_rules! embed {
+    ($($c:literal $k:literal),* $(,)?) => {
+        &[$(($c, $k, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/air7/img_", $c, "_", $k, ".png")) as &[u8])),*]
+    };
+}
+
+/// (colour id, kind, png bytes) for every photo the window can show.
+static EMBEDDED: &[(&str, &str, &[u8])] = embed!(
+    "3" "device", "3" "box", "3" "left", "3" "right", "3" "disconnect",
+    "6" "device", "6" "box", "6" "left", "6" "right", "6" "disconnect",
+    "8" "device", "8" "box", "8" "left", "8" "right", "8" "disconnect",
+    "10" "device", "10" "box", "10" "left", "10" "right", "10" "disconnect",
+);
+
+fn embedded(colour: u8, kind: &str) -> Option<&'static [u8]> {
+    let c = colour.to_string();
+    EMBEDDED.iter().find(|(ec, ek, _)| *ec == c && *ek == kind).map(|e| e.2)
+}
+
+/// An assets/air7 folder next to the executable, which overrides the built-in photos.
 pub fn find_assets() -> Option<PathBuf> {
-    let mut dirs = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(d) = exe.parent() {
-            dirs.push(d.join("assets").join("air7"));
-            dirs.push(d.join("..").join("Resources").join("assets").join("air7"));
-        }
-    }
-    dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("air7"));
-    dirs.into_iter().find(|d| d.is_dir())
+    let d = std::env::current_exe().ok()?.parent()?.join("assets").join("air7");
+    d.is_dir().then_some(d)
 }
 
 pub struct Shot {
@@ -36,12 +50,19 @@ pub struct Shot {
 
 pub struct Photos {
     dir: Option<PathBuf>,
+    enabled: bool,
     cache: HashMap<(u8, &'static str, u32, u32), Image>,
 }
 
 impl Photos {
+    /// Built-in photos, overridden by `dir` when it holds a full set for a colour.
     pub fn new(dir: Option<PathBuf>) -> Self {
-        Photos { dir, cache: HashMap::new() }
+        Photos { dir, enabled: true, cache: HashMap::new() }
+    }
+
+    /// No photos at all: every picture uses the drawn fallback.
+    pub fn none() -> Self {
+        Photos { dir: None, enabled: false, cache: HashMap::new() }
     }
 
     pub fn clear(&mut self) {
@@ -52,8 +73,20 @@ impl Photos {
         self.dir.as_ref().map(|d| d.join(format!("img_{colour}_{kind}.png")))
     }
 
-    fn has(&self, colour: u8) -> bool {
+    fn on_disk(&self, colour: u8) -> bool {
         KINDS.iter().all(|k| self.path(colour, k).is_some_and(|p| p.is_file()))
+    }
+
+    fn bytes(&self, colour: u8, kind: &str) -> Option<Vec<u8>> {
+        if !self.enabled {
+            return None;
+        }
+        if self.on_disk(colour) {
+            if let Some(b) = self.path(colour, kind).and_then(|p| std::fs::read(p).ok()) {
+                return Some(b);
+            }
+        }
+        embedded(colour, kind).map(|b| b.to_vec())
     }
 
     /// One photo (or its fallback), `h` logical pixels high at `scale`, with `opacity` baked in.
@@ -65,7 +98,7 @@ impl Photos {
             let s = img.size();
             return Shot { img: img.clone(), w: s.width as f32 / scale, h: s.height as f32 / scale };
         }
-        let decoded = if self.has(colour) { self.path(colour, kind).and_then(|p| load(&p, ph, alpha)) } else { None };
+        let decoded = self.bytes(colour, kind).and_then(|b| load(&b, ph, alpha));
         let img = decoded.unwrap_or_else(|| {
             let w = h * raster::fallback_aspect(kind);
             let c = raster::fallback(kind, w, h, scale);
@@ -79,8 +112,8 @@ impl Photos {
 }
 
 /// Decode, trim the transparent margin (alpha <= 16), resize to `ph` pixels high, premultiply.
-fn load(path: &Path, ph: u32, alpha: f32) -> Option<Image> {
-    let mut dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?));
+fn load(data: &[u8], ph: u32, alpha: f32) -> Option<Image> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(data));
     dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16 | png::Transformations::ALPHA);
     let mut reader = dec.read_info().ok()?;
     let mut buf = vec![0; reader.output_buffer_size()?];

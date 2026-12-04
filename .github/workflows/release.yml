@@ -1,7 +1,7 @@
 name: Release
 
-# Run by hand from the Actions tab. Builds the app in release mode on Windows,
-# Linux and macOS and uploads each binary with the product photos from assets/air7 next to it.
+# Run by hand from the Actions tab. Builds the app in release mode on Windows, Linux and macOS
+# and uploads each one as a single executable (the product photos are built in).
 on:
   workflow_dispatch:
 
@@ -48,26 +48,14 @@ jobs:
 
       - name: Package
         run: |
-          mkdir -p "dist/${{ matrix.name }}/assets/air7"
-          cp "target/release/${{ matrix.exe }}" "dist/${{ matrix.name }}/"
-          for id in 3 6 8 10; do
-            for kind in device box left right disconnect; do
-              f="assets/air7/img_${id}_${kind}.png"
-              if [ -f "$f" ]; then cp "$f" "dist/${{ matrix.name }}/assets/air7/"; fi
-            done
-          done
-          cp README.md THIRD_PARTY.md "dist/${{ matrix.name }}/"
-          cd dist
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            7z a "${{ matrix.name }}.zip" "${{ matrix.name }}"
-          else
-            tar -czf "${{ matrix.name }}.tar.gz" "${{ matrix.name }}"
-          fi
+          mkdir dist
+          out="${{ matrix.name }}"
+          if [ "${{ runner.os }}" = "Windows" ]; then out="$out.exe"; fi
+          cp "target/release/${{ matrix.exe }}" "dist/$out"
+          chmod +x "dist/$out"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
-          path: |
-            dist/*.zip
-            dist/*.tar.gz
+          path: dist/*
           if-no-files-found: error
