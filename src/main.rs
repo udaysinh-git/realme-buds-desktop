@@ -7,6 +7,8 @@ mod app;
 mod bt;
 mod config;
 mod fonts;
+#[cfg(windows)]
+mod locator;
 mod photos;
 mod preview;
 mod proto;

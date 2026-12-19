@@ -5,4 +5,5 @@ ref/
 tools/
 /target/
 !assets/air7/*.png
+!assets/air6/*.png
 !docs/screenshots/*.png

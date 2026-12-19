@@ -79,6 +79,13 @@ pub fn noise_index(code: Option<u8>) -> i32 {
 pub fn eq_items(s: &State) -> Vec<(u8, String)> {
     let mut v: Vec<(u8, String)> =
         proto::EQ_PRESETS.iter().map(|(k, n)| (*k, if *k == 0 { "Original".to_string() } else { n.to_string() })).collect();
+    // This firmware still accepts the two slot IDs when the list read times out.
+    // Never invent band data or override an explicit empty list.
+    if s.is_air6() && s.firmware == "1.1.0.71" && s.custom_eqs.is_empty()
+        && s.preset_read == proto::PresetRead::Failed
+    {
+        v.extend([(4, "Custom1".into()), (5, "Custom2".into())]);
+    }
     v.extend(s.custom_eqs.iter().map(|(k, (n, _))| (*k, n.clone())));
     v
 }
@@ -187,13 +194,35 @@ pub struct Extra {
     pub scale: f32,
 }
 
+pub fn warn_hd_sound(w: &MainWindow, on: bool) {
+    w.set_dialog_title(if on { "Turn on HD sound?" } else { "Turn off HD sound?" }.into());
+    w.set_dialog_text("Changing HD sound can disconnect your earbuds and interrupt music or calls. If they don’t reconnect automatically, reconnect them in Bluetooth settings.".into());
+    w.set_dialog_open(true);
+}
+
+pub fn open_eq(w: &MainWindow, s: &State) -> Option<()> {
+    let id = s.eq_preset?;
+    let (name, raw) = s.custom_eqs.get(&id)?;
+    let bands = proto::eq_bands(raw)?;
+    if !s.connected || bands.len() != 6 || raw[1..3] != [0xfa, 6] { return None; }
+    w.set_edit_id(id as i32);
+    w.set_edit_name(name.as_str().into());
+    w.set_gain_limit(raw[2] as i32);
+    w.set_frequencies(model(bands.iter().map(|(hz, _)| SharedString::from(hz.to_string())).collect()));
+    w.set_gains(model(bands.iter().map(|(_, g)| *g as i32).collect()));
+    w.set_page(3);
+    Some(())
+}
+
 pub fn render(w: &MainWindow, s: &State, photos: &mut Photos, x: &Extra) {
     let en = s.connected;
+    w.set_air6(s.is_air6());
     w.set_connected(en);
     w.set_name(s.name.as_str().into());
     w.set_firmware(s.firmware.as_str().into());
 
-    let (ph, rd) = case_view(s, photos, x.colour, x.scale);
+    let colour = if s.is_air6() { crate::photos::AIR6_SILVER } else { x.colour };
+    let (ph, rd) = case_view(s, photos, colour, x.scale);
     w.set_photos(model(ph));
     w.set_readings(model(rd));
 
@@ -204,12 +233,26 @@ pub fn render(w: &MainWindow, s: &State, photos: &mut Photos, x: &Extra) {
     w.set_noise_enabled(en && !no_ear);
     w.set_noise_hint(no_ear);
 
-    let dyn_on = s.misc.get(&proto::MISC_DYNAUDIO).copied().unwrap_or(false);
+    let dyn_on = !s.is_air6() && s.misc.get(&proto::MISC_DYNAUDIO).copied().unwrap_or(false);
+    w.set_bass_on(s.misc.get(&proto::MISC_DYNAUDIO).copied().unwrap_or(false));
+    w.set_bass_value(s.bass.unwrap_or_default() as i32);
+    w.set_bass_known(s.bass.is_some());
+    w.set_audio_locator(cfg!(windows) && s.is_air6());
+    w.set_locator_ready(s.can_locate());
+    w.set_fit_ready(s.is_air6() && en && wears == [Some(IN_EAR); 2]);
     w.set_dynamic(dyn_on);
     w.set_dynamic_enabled(en && s.misc.contains_key(&proto::MISC_DYNAUDIO));
     let eqs = eq_items(s);
     let cur = if en { s.eq_preset.and_then(|p| eqs.iter().position(|(k, _)| *k == p)) } else { None };
     w.set_eq_items(model(eqs.into_iter().map(|(_, n)| SharedString::from(n)).collect()));
+    w.set_can_edit(s.is_air6() && en && s.eq_preset.and_then(|id| s.custom_eqs.get(&id)).is_some_and(|(_, raw)| {
+        proto::eq_bands(raw).is_some_and(|b| b.len() == 6 && raw[1..3] == [0xfa, 6])
+    }));
+    let missing = en && s.is_air6() && s.custom_eqs.is_empty();
+    w.set_loading_eq(missing && s.preset_read == proto::PresetRead::Loading);
+    w.set_missing_eq(missing && s.preset_read != proto::PresetRead::Loading);
+    w.set_empty_eq(missing && s.preset_read == proto::PresetRead::Received);
+    if !en && w.get_page() == 3 { w.set_page(0); }
     w.set_eq_current(cur.map_or(-1, |i| i as i32));
     w.set_eq_enabled(en && s.eq_preset.is_some());
     w.set_bands(model(proto::BANDS.iter().map(|(b, _)| s.bands.get(b).copied().unwrap_or(0).clamp(-5, 5) as i32).collect()));
@@ -235,7 +278,7 @@ pub fn render(w: &MainWindow, s: &State, photos: &mut Photos, x: &Extra) {
             .map(|(g, name)| {
                 let code = s.touch.get(&(side, *g)).copied();
                 let action = match code {
-                    Some(c) => proto::action_name(c).map(str::to_string).unwrap_or_else(|| format!("Action 0x{c:02X}")),
+                    Some(c) => proto::action_name(c, s.is_air6()).map(str::to_string).unwrap_or_else(|| format!("Action 0x{c:02X}")),
                     None => String::new(),
                 };
                 TouchData { gesture: (*name).into(), action: action.into(), enabled: en && code.is_some() }
@@ -247,7 +290,7 @@ pub fn render(w: &MainWindow, s: &State, photos: &mut Photos, x: &Extra) {
             w.set_touch_right(model(rows));
         }
     }
-    let buds = ["left", "right"].map(|k| photo(photos, x.colour, k, 186.0 / 2.0 + 6.0, 12.0 + 60.0, 116.0, 1.0, x.scale));
+    let buds = ["left", "right"].map(|k| photo(photos, colour, k, 186.0 / 2.0 + 6.0, 12.0 + 60.0, 116.0, 1.0, x.scale));
     w.set_bud_photos(model(buds.to_vec()));
 
     let devs = s
@@ -264,11 +307,27 @@ pub fn render(w: &MainWindow, s: &State, photos: &mut Photos, x: &Extra) {
 
     let mut colour_entry = entry("Buds colour", false, true);
     colour_entry.submenu = true;
-    w.set_overflow_entries(model(vec![colour_entry, entry("Find buds", x.find_on, en)]));
+    let find = entry("Find buds", x.find_on, en);
+    w.set_overflow_entries(model(if s.is_air6() { vec![find] } else { vec![colour_entry, find] }));
     w.set_colour_entries(model(COLOURS.iter().map(|(id, n)| entry(n, *id == x.colour, true)).collect()));
 }
 
 pub fn wave_path_for(s: &State) -> String {
     let (a0, a1) = wave_amp(if s.connected { noise_key(s) } else { None });
     wave_path(a0, a1)
+}
+
+#[test]
+fn air6_timeout_exposes_slots_without_inventing_gains() {
+    let mut s = State {
+        name: "realme Buds Air6".into(), firmware: "1.1.0.71".into(),
+        preset_read: proto::PresetRead::Failed, ..Default::default()
+    };
+    assert_eq!(&eq_items(&s)[4..], &[(4, "Custom1".to_string()), (5, "Custom2".to_string())]);
+    assert!(s.custom_eqs.is_empty());
+    s.preset_read = proto::PresetRead::Received;
+    assert_eq!(eq_items(&s).len(), 4);
+    s.preset_read = proto::PresetRead::Failed;
+    s.name = "realme Buds Air7".into();
+    assert_eq!(eq_items(&s).len(), 4);
 }

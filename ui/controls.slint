@@ -273,6 +273,15 @@ export component OptionRow inherits Rectangle {
     property <length> offset: 0;
     property <length> overflow: max(0, row.preferred-width - root.width);
     property <length> pill-x: -100px;
+
+    in property <bool> air6;
+    // Bring the selected custom preset into view once layout has settled.
+    changed pill-x => {
+        if air6 { offset = clamp(pill-x - self.width / 2, 0px, overflow); }
+    }
+    changed overflow => {
+        if air6 { offset = clamp(pill-x - self.width / 2, 0px, overflow); }
+    }
     property <bool> dragged;
 
     function pick(i: int) {
@@ -299,7 +308,7 @@ export component OptionRow inherits Rectangle {
         row := HorizontalLayout {
             y: 4px;
             height: 18px;
-            spacing: 22px;
+            spacing: root.air6 && root.items.length >= 6 ? 16px : 22px;
             alignment: start;
             for t[i] in items: cell := Rectangle {
                 width: label.preferred-width;
@@ -313,12 +322,14 @@ export component OptionRow inherits Rectangle {
 
                 if i == root.current: Rectangle {
                     init => { root.pill-x = cell.x + cell.width / 2; }
+                    changed cell-x => { if root.air6 { root.pill-x = cell.x + cell.width / 2; } }
+                    property <length> cell-x: cell.x;
                     changed width => { root.pill-x = cell.x + cell.width / 2; }
                 }
                 TouchArea {
-                    x: -11px;
+                    x: -row.spacing / 2;
                     y: -4px;
-                    width: parent.width + 22px;
+                    width: parent.width + row.spacing;
                     height: 34px;
                     enabled: root.enabled;
                     mouse-cursor: pointer;
@@ -370,6 +381,7 @@ export component OptionRow inherits Rectangle {
 // Thin stepped slider, -5 to 5, value as a figure at the right end.
 export component BandSlider inherits Rectangle {
     in property <string> name;
+    in property <int> limit: 5;
     in-out property <int> value;
     in property <bool> enabled: true;
     callback released(int);
@@ -384,8 +396,8 @@ export component BandSlider inherits Rectangle {
     property <int> start;
     property <bool> drag;
 
-    pure function px(v: int) -> length { x0 + (x1 - x0) * (v + 5) / 10 }
-    pure function from-x(x: length) -> int { -5 + clamp(round((x - x0) / max(1px, x1 - x0) * 10), 0, 10) }
+    pure function px(v: int) -> length { x0 + (x1 - x0) * (v + limit) / (2 * limit) }
+    pure function from-x(x: length) -> int { -limit + clamp(round((x - x0) / max(1px, x1 - x0) * 2 * limit), 0, 2 * limit) }
 
     Text {
         x: 0;
@@ -413,11 +425,11 @@ export component BandSlider inherits Rectangle {
         background: Theme.led-dim;
     }
 
-    for v in 11: Rectangle {
-        x: round(px(v - 5) / 1px) * 1px;
-        y: v == 5 ? cy - 5px : cy - 3.5px;
+    for v in (2 * root.limit + 1): Rectangle {
+        x: round(px(v - root.limit) / 1px) * 1px;
+        y: v == root.limit ? cy - 5px : cy - 3.5px;
         width: 1px;
-        height: v == 5 ? 3px : 1.5px;
+        height: v == root.limit ? 3px : 1.5px;
         background: Theme.faint;
     }
 
@@ -448,7 +460,7 @@ export component BandSlider inherits Rectangle {
         focus-lost(r) => { kbd = false; }
         key-pressed(e) => {
             if (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
-                if ((e.text == Key.RightArrow && value < 5) || (e.text == Key.LeftArrow && value > -5)) {
+                if ((e.text == Key.RightArrow && value < root.limit) || (e.text == Key.LeftArrow && value > -root.limit)) {
                     value += e.text == Key.RightArrow ? 1 : -1;
                     released(value);
                 }

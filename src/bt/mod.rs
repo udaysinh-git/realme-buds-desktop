@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::proto::{self, State};
 
+mod air6;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
@@ -19,10 +20,15 @@ mod windows;
 #[derive(Clone, Debug)]
 pub enum Cmd {
     Refresh,
+    CheckWear,
+    RetryEq,
     SetAnc(u8),
     SetMisc(u8, bool),
     SetTouch(u8, u16, u8),
     SetEq(u8),
+    SaveEq(u8, Vec<i8>),
+    Fit(bool),
+    SetBass(i8),
     SetBand(u8, i8),
     SetVolBoost(bool),
     SetDynamicAudio(bool),
@@ -98,7 +104,11 @@ fn run(t: &mut dyn Transport, rx: Receiver<Msg>, tx: Sender<Msg>, publish: Arc<d
         while rx.try_recv().is_ok() {}
         let snapshot = {
             let mut s = state.lock().unwrap();
+            let was_air6 = s.is_air6();
             s.name = link.name.clone();
+            if was_air6 || s.is_air6() {
+                *s = State { name: link.name.clone(), ..Default::default() };
+            }
             s.connected = true;
             s.clone()
         };
@@ -122,7 +132,9 @@ fn run(t: &mut dyn Transport, rx: Receiver<Msg>, tx: Sender<Msg>, publish: Arc<d
                         Ok(n) => n,
                     };
                     for (cmd, payload) in deframer.feed(&buf[..n]) {
-                        if cmd & proto::RESP != 0 {
+                        // Let the Air6 retry logic see the decoded list before waking the sender.
+                        let defer = cmd == (proto::RESP | proto::EQ_CUSTOM_REQ) && reader_state.lock().unwrap().is_air6();
+                        if !defer && cmd & proto::RESP != 0 {
                             let _ = reply_tx.send(cmd & !proto::RESP);
                         }
                         let changed = {
@@ -132,13 +144,14 @@ fn run(t: &mut dyn Transport, rx: Receiver<Msg>, tx: Sender<Msg>, publish: Arc<d
                         if let Some(s) = changed {
                             reader_pub(s);
                         }
+                        if defer { let _ = reply_tx.send(proto::EQ_CUSTOM_REQ); }
                     }
                 }
                 let _ = closed_tx.send(Msg::Closed);
             })
             .expect("spawn reader thread");
 
-        let mut sess = Session { writer: link.writer, replies: reply_rx, seq: 0, state: state.clone(), alive: true };
+        let mut sess = Session { publish: publish.clone(), writer: link.writer, replies: reply_rx, seq: 0, state: state.clone(), alive: true };
         sess.refresh();
         while sess.alive {
             match rx.recv() {
@@ -159,6 +172,7 @@ fn run(t: &mut dyn Transport, rx: Receiver<Msg>, tx: Sender<Msg>, publish: Arc<d
 }
 
 struct Session {
+    publish: Arc<dyn Fn(State) + Send + Sync>,
     writer: Box<dyn Write + Send>,
     replies: Receiver<u16>,
     seq: u8,
@@ -195,6 +209,9 @@ impl Session {
     }
 
     fn refresh(&mut self) {
+        if self.state.lock().unwrap().is_air6() {
+            return self.refresh_air6();
+        }
         self.send(proto::BATTERY_REQ, &[]);
         self.send(proto::STATUS_REQ, &[]);
         for t in [proto::ANC_TYPE_MODE, proto::ANC_TYPE_CYCLE, proto::ANC_TYPE_LEVEL] {
@@ -219,7 +236,10 @@ impl Session {
     }
 
     fn run(&mut self, c: Cmd) {
+        let air6 = self.state.lock().unwrap().is_air6();
+        if air6 && self.handle_air6(&c) { return; }
         match c {
+            Cmd::RetryEq | Cmd::Fit(_) | Cmd::SetBass(_) | Cmd::CheckWear | Cmd::SaveEq(..) => {}
             Cmd::Refresh => self.refresh(),
             Cmd::SetAnc(mode) => {
                 self.send(proto::ANC_SET, &[proto::ANC_TYPE_MODE, 1, mode]);
@@ -282,8 +302,106 @@ mod tests {
         let (_tx, rx) = channel();
         // no replies arrive, so every send times out after 2 s; keep tests short by closing it
         drop(_tx);
-        let s = Session { writer: Box::new(Rec(log.clone())), replies: rx, seq: 0, state: Arc::new(Mutex::new(State::default())), alive: true };
+        let s = Session { publish: Arc::new(|_| {}), writer: Box::new(Rec(log.clone())), replies: rx, seq: 0, state: Arc::new(Mutex::new(State::default())), alive: true };
         (s, log)
+    }
+
+    #[test]
+    #[ignore = "requires a connected Air6 and exclusive access to its control channel"]
+    fn live_air6() {
+        let (tx, rx) = channel();
+        let _handle = start(move |s| { let _ = tx.send(s); });
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let s = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+            assert!(s.is_air6());
+            if !s.firmware.is_empty() && s.preset_read != proto::PresetRead::Loading {
+                println!("{} firmware {}, battery {:?}, ANC {:?}, EQ {:?}, custom EQ count {}",
+                    s.name, s.firmware, s.battery, s.anc_level, s.eq_preset, s.custom_eqs.len());
+                for (id, (_, raw)) in &s.custom_eqs {
+                    println!("slot {id} limits {:?}, bands {:?}", &raw[1..3], proto::eq_bands(raw));
+                }
+                assert!(!s.battery.is_empty() && s.anc_mode.is_some() && s.eq_preset.is_some());
+                assert!(s.misc.contains_key(&proto::MISC_GAME) && !s.touch.is_empty());
+                return;
+            }
+        }
+    }
+
+    #[test]
+    fn air7_keeps_original_refresh_and_custom_eq() {
+        let (mut s, _) = session();
+        let (tx, rx) = channel();
+        s.replies = rx;
+        s.state.lock().unwrap().name = "realme Buds Air7".into();
+        s.state.lock().unwrap().custom_eqs.insert(4, ("Custom1".into(), vec![1, 250, 6, 4]));
+        let mut expected = vec![
+            (0x106, vec![]), (0x109, vec![]), (0x10c, vec![1, 1]), (0x10c, vec![2, 1]),
+            (0x10c, vec![4, 1]), (0x10d, vec![6, 4, 6, 8, 0x11, 0x18, 0x1d]),
+            (0x122, vec![]), (0x10f, vec![]), (0x110, vec![]), (0x12c, vec![]),
+            (0x108, vec![2, 3, 1]), (0x105, vec![]), (0x112, vec![]),
+            (0x205, vec![9, 1, 2, 3, 5, 6]),
+            (0x418, vec![250, 6, 4]), (0x10f, vec![]),
+            (0x403, vec![0x11, 1]), (0x10d, vec![1, 0x11]),
+            (0x41b, vec![251, 5, 2, 1]), (0x12c, vec![]),
+        ];
+        let count = expected.len();
+        expected.reverse();
+        s.writer = Box::new(Echo(tx, expected));
+        s.refresh();
+        s.run(Cmd::SetEq(4));
+        s.run(Cmd::SetMisc(proto::MISC_MULTIPOINT, true));
+        s.run(Cmd::SetBand(1, 2));
+        s.run(Cmd::SetBass(-1));
+        s.run(Cmd::Fit(true));
+        s.run(Cmd::CheckWear);
+        s.run(Cmd::RetryEq);
+        s.run(Cmd::SaveEq(4, vec![1; 6]));
+        assert_eq!(s.seq as usize, count);
+    }
+
+    struct Echo(Sender<u16>, Vec<(u16, Vec<u8>)>);
+    impl Write for Echo {
+        fn write(&mut self, frame: &[u8]) -> std::io::Result<usize> {
+            let (cmd, payload) = proto::Deframer::default().feed(frame).pop().unwrap();
+            let (expected, bytes) = self.1.pop().expect("unexpected command");
+            assert_eq!((cmd, payload), (expected, bytes));
+            self.0.send(cmd).unwrap();
+            Ok(frame.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+
+    #[test]
+    fn air6_refresh_skips_unsupported_commands() {
+        let (mut s, _) = session();
+        s.state.lock().unwrap().name = "realme Buds Air6".into();
+        let (tx, rx) = channel();
+        s.replies = rx;
+        let mut expected = vec![
+            (0x106, vec![]), (0x109, vec![]), (0x10c, vec![1, 1]), (0x10c, vec![2, 1]),
+            (0x10d, vec![5, 4, 6, 8, 0x18, 0x1d]), (0x10f, vec![]), (0x122, vec![]),
+            (0x110, vec![]), (0x124, vec![]), (0x108, vec![2, 3, 1]), (0x105, vec![]),
+            (0x122, vec![]),
+            (0x10f, vec![]), (0x122, vec![]), (0x122, vec![]),
+            (0x406, vec![5]), (0x10f, vec![]), (0x124, vec![]), (0x122, vec![]),
+            (0x41b, vec![251, 5, 255]), (0x124, vec![]),
+            (0x201, vec![4]), (0x405, vec![1]), (0x405, vec![0]),
+        ];
+        let count = expected.len();
+        expected.reverse();
+        s.writer = Box::new(Echo(tx, expected));
+        s.refresh();
+        assert_eq!(s.state.lock().unwrap().preset_read, proto::PresetRead::Failed);
+        s.run(Cmd::RetryEq);
+        assert_eq!(s.state.lock().unwrap().preset_read, proto::PresetRead::Failed);
+        s.run(Cmd::SetEq(5));
+        s.run(Cmd::SetBass(-1));
+        s.run(Cmd::Fit(true));
+        s.run(Cmd::Fit(false));
+        s.run(Cmd::SetDynamicAudio(true));
+        s.run(Cmd::SetMisc(proto::MISC_MULTIPOINT, true));
+        assert_eq!(s.seq as usize, count);
     }
 
     #[test]

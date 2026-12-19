@@ -12,6 +12,7 @@ use crate::raster;
 
 pub const KINDS: [&str; 5] = ["device", "box", "left", "right", "disconnect"];
 pub const COLOURS: [(u8, &str); 4] = [(3, "Green"), (6, "Grey"), (8, "Gold"), (10, "Purple")];
+pub const AIR6_SILVER: u8 = 106;
 pub const DEFAULT_COLOUR: u8 = 8;
 /// product photos are drawn at this opacity over the page colour
 pub const PHOTO_OPACITY: f32 = 0.78;
@@ -81,6 +82,9 @@ impl Photos {
         if !self.enabled {
             return None;
         }
+        if colour == AIR6_SILVER {
+            return Some(include_bytes!("../assets/air6/silver.png").to_vec());
+        }
         if self.on_disk(colour) {
             if let Some(b) = self.path(colour, kind).and_then(|p| std::fs::read(p).ok()) {
                 return Some(b);
@@ -98,7 +102,7 @@ impl Photos {
             let s = img.size();
             return Shot { img: img.clone(), w: s.width as f32 / scale, h: s.height as f32 / scale };
         }
-        let decoded = self.bytes(colour, kind).and_then(|b| load(&b, ph, alpha));
+        let decoded = self.bytes(colour, kind).and_then(|b| load(&b, ph, alpha, (colour == AIR6_SILVER).then_some(kind)));
         let img = decoded.unwrap_or_else(|| {
             let w = h * raster::fallback_aspect(kind);
             let c = raster::fallback(kind, w, h, scale);
@@ -112,7 +116,7 @@ impl Photos {
 }
 
 /// Decode, trim the transparent margin (alpha <= 16), resize to `ph` pixels high, premultiply.
-fn load(data: &[u8], ph: u32, alpha: f32) -> Option<Image> {
+fn load(data: &[u8], ph: u32, alpha: f32, sprite: Option<&str>) -> Option<Image> {
     let mut dec = png::Decoder::new(std::io::Cursor::new(data));
     dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16 | png::Transformations::ALPHA);
     let mut reader = dec.read_info().ok()?;
@@ -127,11 +131,21 @@ fn load(data: &[u8], ph: u32, alpha: f32) -> Option<Image> {
         let i = (y * w + x) * ch;
         let (r, g, b, a) = if ch == 4 { (buf[i], buf[i + 1], buf[i + 2], buf[i + 3]) } else { (buf[i], buf[i], buf[i], buf[i + 1]) };
         let a = a as f32 / 255.0;
+        let a = if sprite.is_some() { ((a - 0.18) / 0.82).max(0.0) } else { a };
         [r as f32 / 255.0 * a, g as f32 / 255.0 * a, b as f32 / 255.0 * a, a]
     };
     let alpha_at = |x: usize, y: usize| buf[(y * w + x) * ch + ch - 1];
-    let rows: Vec<usize> = (0..h).filter(|&y| (0..w).any(|x| alpha_at(x, y) > 16)).collect();
-    let cols: Vec<usize> = (0..w).filter(|&x| (0..h).any(|y| alpha_at(x, y) > 16)).collect();
+    // Air6 atlas has one product per quadrant, with a soft halo outside the silhouette.
+    let (xs, ys) = match sprite {
+        Some("left") => (0..w/2, 0..h/2),
+        Some("right") => (w/2..w, 0..h/2),
+        Some("device") => (w/2..w, h/2..h),
+        Some(_) => (0..w/2, h/2..h),
+        None => (0..w, 0..h),
+    };
+    let threshold = if sprite.is_some() { 120 } else { 16 };
+    let rows: Vec<usize> = ys.clone().filter(|&y| xs.clone().any(|x| alpha_at(x, y) > threshold)).collect();
+    let cols: Vec<usize> = xs.filter(|&x| ys.clone().any(|y| alpha_at(x, y) > threshold)).collect();
     let (x0, y0, cw, chh) = match (rows.first(), cols.first()) {
         (Some(&r0), Some(&c0)) => (c0, r0, cols.last()? - c0 + 1, rows.last()? - r0 + 1),
         _ => (0, 0, w, h),

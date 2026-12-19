@@ -156,6 +156,7 @@ export component MainWindow inherits Window {
     in property <bool> noise-enabled;
     in property <bool> noise-hint;
     // sound
+    in property <bool> air6;
     in-out property <bool> dynamic;
     in property <bool> dynamic-enabled;
     in property <[string]> eq-items;
@@ -179,10 +180,39 @@ export component MainWindow inherits Window {
     in property <[MenuEntry]> colour-entries;
     in property <[MenuEntry]> touch-entries;
     // confirmation dialog
+    public function confirm-locator() {
+        root.dialog-open = true;
+    }
     in property <string> dialog-title;
     in property <string> dialog-text;
     in-out property <bool> dialog-open;
 
+    in-out property <bool> bass-on;
+    in property <bool> bass-known;
+    in-out property <int> bass-value;
+    callback bass-toggled(bool);
+    callback bass-released(int);
+    in property <bool> audio-locator;
+    in property <bool> locator-ready;
+    in-out property <bool> locating;
+    in-out property <string> locator-status;
+    callback locator-request(bool);
+    in property <bool> fit-ready;
+    in-out property <bool> fit-running;
+    in-out property <string> fit-status;
+    callback fit-request(bool);
+    in property <bool> can-edit;
+    callback retry-eq();
+    in property <bool> loading-eq;
+    in property <bool> empty-eq;
+    in property <bool> missing-eq;
+    in property <int> edit-id;
+    in property <string> edit-name;
+    in property <[string]> frequencies;
+    in-out property <[int]> gains;
+    in property <int> gain-limit: 6;
+    callback edit-eq();
+    callback save-eq();
     callback refresh();
     callback noise-chosen(int);
     callback dynamic-toggled(bool);
@@ -190,7 +220,7 @@ export component MainWindow inherits Window {
     callback band-released(int, int);
     callback tile-clicked(int);
     callback multi-toggled(bool);
-    callback overflow-activated(int);
+    callback find-requested();
     callback colour-chosen(int);
     callback touch-opened(int, int);
     callback touch-chosen(int);
@@ -205,7 +235,7 @@ export component MainWindow inherits Window {
 
     // home layout, top to bottom
     out property <length> noise-h: noise-hint ? 136px : 116px;
-    out property <length> sound-h: dynamic ? 146px : 88px;
+    out property <length> sound-h: air6 ? 148px : dynamic ? 146px : 88px;
     out property <length> noise-y: 6px + 32px + 4px + 226px + 12px;
     out property <length> sound-y: noise-y + noise-h + 12px;
     out property <length> tiles-y: sound-y + sound-h + 12px;
@@ -213,7 +243,12 @@ export component MainWindow inherits Window {
     height: clamp(home-h, 600px, 760px);
 
     in-out property <bool> show-colours;
-    public function open-overflow() { show-colours = false; overflow.show(); }
+    in-out property <bool> find-menu-open;
+    public function open-overflow() {
+        show-colours = false;
+        if air6 { find-menu-open = true; }
+        else { overflow.show(); }
+    }
 
     // home -----------------------------------------------------------------
     home := Rectangle {
@@ -344,7 +379,7 @@ export component MainWindow inherits Window {
             y: sound-y;
             width: 408px;
             height: sound-h;
-            SwitchRow {
+            if !air6: SwitchRow {
                 x: 14px;
                 y: 10px;
                 width: 380px;
@@ -356,13 +391,65 @@ export component MainWindow inherits Window {
             }
 
             if !dynamic: OptionRow {
+                air6: root.air6;
                 x: 14px;
-                y: 10px + 28px + 6px;
+                y: air6 ? 10px : 44px;
                 width: 380px;
                 items: eq-items;
                 current <=> root.eq-current;
                 enabled: eq-enabled;
                 chosen(i) => { root.eq-chosen(i); }
+            }
+            if air6: Rectangle {
+                x: 14px;
+                y: 46px;
+                width: 380px;
+                height: 32px;
+                Text {
+                    x: 0; width: 266px;
+                    text: !root.connected ? "Connect your earbuds" :
+                        root.loading-eq ? "Loading custom presets..." :
+                        root.empty-eq ? "No custom presets saved" :
+                        root.missing-eq ? "Could not read EQ values" :
+                        root.can-edit ? "Custom equalizer" : "Select a custom preset to edit";
+                    color: Theme.dim;
+                    font-size: Theme.meta;
+                    vertical-alignment: center;
+                }
+                if !root.loading-eq && root.connected: Rectangle {
+                    x: parent.width - self.width;
+                    width: 108px;
+                    border-radius: 8px;
+                    background: edit-area.has-hover ? Theme.line : Theme.raised;
+                    opacity: root.can-edit || root.missing-eq ? 1 : Theme.disabled;
+                    Text {
+                        text: root.missing-eq ? "Retry" : "Edit EQ";
+                        font-size: Theme.body;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    edit-area := TouchArea {
+                        enabled: root.can-edit || root.missing-eq;
+                        mouse-cursor: pointer;
+                        clicked => { if root.missing-eq { root.retry-eq(); } else { root.edit-eq(); } }
+                    }
+                }
+            }
+            if air6: SwitchRow {
+                x: 14px; y: 83px; width: 380px;
+                text: "Dynamic Bass";
+                tip: "Adjusts low frequencies independently of the EQ preset.";
+                on <=> root.bass-on;
+                enabled: root.dynamic-enabled;
+                toggled(v) => { root.bass-toggled(v); }
+            }
+            if air6: BandSlider {
+                x: 14px; y: 112px; width: 380px;
+                name: "Bass";
+                value <=> root.bass-value;
+                enabled: root.connected && root.bass-known && root.bass-on;
+                released(v) => { root.bass-released(v); }
             }
             if dynamic: VerticalLayout {
                 x: 14px;
@@ -384,12 +471,15 @@ export component MainWindow inherits Window {
             x: 16px + mod(i, 3) * (self.width + 8px);
             y: tiles-y + floor(i / 3) * 64px;
             width: (408px - 16px) / 3;
-            icon: Icons.tiles[i];
-            caption: t.caption;
-            tip: t.tip;
-            on: t.on;
-            enabled: t.enabled;
-            clicked => { root.tile-clicked(i); }
+            property <bool> fit: root.air6 && i == 3;
+            icon: fit ? @image-url("icons/headphones.svg") : Icons.tiles[i];
+            caption: fit ? "Earbud fit test" : t.caption;
+            tip: fit ? "Check the seal of both ear tips." : root.air6 && i == 1 ? "Changing HD sound can disconnect the buds. Windows uses AAC or SBC." : t.tip;
+            on: fit ? root.fit-running : t.on;
+            enabled: fit ? root.connected : t.enabled;
+            clicked => {
+                if fit { root.page = 4; } else { root.tile-clicked(i); }
+            }
         }
 
         // footer
@@ -401,7 +491,7 @@ export component MainWindow inherits Window {
             clicked => { root.page = 1; }
         }
 
-        IconButton {
+        if !air6: IconButton {
             x: 16px + 28px + 4px;
             y: root.height - 44px + 8px;
             icon: Icons.devices;
@@ -422,6 +512,34 @@ export component MainWindow inherits Window {
             vertical-alignment: center;
         }
 
+        // Air6 has a single action. Keep its entire hit area inside the window.
+        if root.find-menu-open && root.air6: Rectangle {
+            TouchArea { clicked => { root.find-menu-open = false; } }
+            FocusScope {
+                init => { self.focus(); }
+                key-pressed(e) => {
+                    if e.text == Key.Escape {
+                        root.find-menu-open = false;
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+            MenuBody {
+                x: more.x + more.width - self.width;
+                y: more.y + more.height + 4px;
+                entries: root.overflow-entries;
+                activated(i) => {
+                    root.find-menu-open = false;
+                    if root.audio-locator {
+                        root.locator-status = "";
+                        root.page = 5;
+                    }
+                    root.find-requested();
+                }
+            }
+        }
+
         overflow := PopupWindow {
             x: more.x + 28px - 296px;
             y: more.y + 28px + 4px;
@@ -437,7 +555,7 @@ export component MainWindow inherits Window {
                         root.show-colours = true;
                     } else {
                         overflow.close();
-                        root.overflow-activated(i);
+                        root.find-requested();
                     }
                 }
             }
@@ -456,6 +574,8 @@ export component MainWindow inherits Window {
 
     // button settings ------------------------------------------------------
     property <length> sub-body-y: 48px;
+    in-out property <bool> touch-visible;
+    changed page => { root.touch-visible = false; }
     property <length> menu-x;
     property <length> menu-y;
     Rectangle {
@@ -502,9 +622,15 @@ export component MainWindow inherits Window {
                 enabled: g.enabled;
                 clicked => {
                     root.touch-opened(side, gi);
-                    root.menu-x = parent.x + self.x;
-                    root.menu-y = parent.y + self.y + self.height;
-                    touch-menu.show();
+                    if !root.air6 {
+                        root.menu-x = parent.x + self.x;
+                        root.menu-y = parent.y + self.y + self.height;
+                        touch-menu.show();
+                    } else {
+                        root.menu-x = 20px + side * 210px;
+                        root.menu-y = min(root.height - 204px, sub-body-y + 208px + gi * 50px);
+                        root.touch-visible = true;
+                    }
                 }
             }
         }
@@ -518,6 +644,20 @@ export component MainWindow inherits Window {
                 entries: touch-entries;
                 activated(i) => {
                     touch-menu.close();
+                    root.touch-chosen(i);
+                }
+            }
+        }
+
+        if root.air6 && root.touch-visible: Rectangle {
+            TouchArea { clicked => { root.touch-visible = false; } }
+            MenuBody {
+                x: root.menu-x;
+                y: root.menu-y;
+                width: 190px;
+                entries: touch-entries;
+                activated(i) => {
+                    root.touch-visible = false;
                     root.touch-chosen(i);
                 }
             }
@@ -578,6 +718,148 @@ export component MainWindow inherits Window {
         }
     }
 
+    if page == 5: Rectangle {
+        SubHeader {
+            x: 12px; y: 8px; width: 416px;
+            title: "Find buds";
+            back => { root.locator-request(false); root.page = 0; }
+        }
+        Card {
+            x: 16px; y: 56px; width: 408px; height: 390px;
+            for bud[i] in bud-photos: Image {
+                x: 104px + 200px * i - self.width / 2;
+                y: 28px; width: bud.w; height: bud.h; source: bud.img;
+            }
+            Text {
+                x: 16px; y: 164px; width: 376px; height: 24px;
+                text: "Loud sound. Keep both buds away from ears.";
+                horizontal-alignment: center; color: Theme.text; font-size: Theme.body;
+            }
+            Text {
+                x: 26px; y: 196px; width: 356px; height: 56px;
+                text: "Chirps grow louder for 20 seconds and stop after 30. Your Windows volume stays the same.";
+                wrap: word-wrap; horizontal-alignment: center;
+                color: Theme.dim; font-size: Theme.body;
+            }
+            Text {
+                x: 12px; y: 252px; width: 384px; height: 46px;
+                text: !root.connected ? "Disconnected" : !root.locator-ready ? "Remove both earbuds from your ears. Keep at least one out of the case." : root.locator-status != "" ? root.locator-status : "Ready";
+                wrap: word-wrap; horizontal-alignment: center; vertical-alignment: center;
+                color: Theme.text; font-size: Theme.body;
+            }
+            Rectangle {
+                x: 76px; y: 316px; width: 256px; height: 44px; border-radius: 10px;
+                background: play-area.has-hover ? Theme.line : Theme.raised;
+                opacity: play-area.enabled ? 1 : Theme.disabled;
+                Text {
+                    text: root.locating ? "Stop" : "Ring earbuds…";
+                    font-size: Theme.body; color: Theme.led;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                play-area := TouchArea {
+                    mouse-cursor: pointer;
+                    enabled: root.locator-ready || root.locating;
+                    clicked => {
+                        if root.locating { root.locator-request(false); }
+                        else { root.confirm-locator(); }
+                    }
+                }
+            }
+        }
+    }
+
+    if page == 4: Rectangle {
+        SubHeader {
+            x: 12px; y: 8px; width: 416px;
+            title: "Earbud fit test";
+            back => { root.fit-request(false); root.page = 0; }
+        }
+        Card {
+            x: 16px; y: 56px; width: 408px; height: 358px;
+            for bud[i] in bud-photos: Image {
+                x: 104px + 200px * i - self.width / 2;
+                y: 28px; width: bud.w; height: bud.h; source: bud.img;
+            }
+            Text {
+                x: 24px; y: 164px; width: 360px; height: 60px;
+                text: "Wear both earbuds and pause your music. The test plays a short sound. Stay still in a quiet place.";
+                wrap: word-wrap; horizontal-alignment: center;
+                color: Theme.dim; font-size: Theme.body;
+            }
+            Text {
+                y: 230px; width: parent.width; height: 32px;
+                text: !root.connected ? "Disconnected" : root.fit-status != "" ? root.fit-status : root.fit-ready ? "Ready" : "Insert both earbuds to start";
+                color: Theme.text; font-size: Theme.body; horizontal-alignment: center;
+            }
+            Rectangle {
+                x: 76px; y: 284px; width: 256px; height: 44px; border-radius: 10px;
+                background: fit-button.has-hover ? Theme.line : Theme.raised;
+                opacity: fit-button.enabled ? 1 : Theme.disabled;
+                Text {
+                    text: root.fit-running ? "Stop" : "Start test";
+                    font-size: Theme.body; color: Theme.led;
+                    horizontal-alignment: center; vertical-alignment: center;
+                }
+                fit-button := TouchArea {
+                    mouse-cursor: pointer;
+                    enabled: root.fit-ready || root.fit-running;
+                    clicked => { root.fit-request(!root.fit-running); }
+                }
+            }
+        }
+    }
+
+    if page == 3: Rectangle {
+        SubHeader {
+            x: 12px; y: 8px; width: 416px;
+            title: root.edit-name;
+            back => { root.page = 0; }
+        }
+        Card {
+            x: 16px; y: 56px; width: 408px; height: 380px;
+            Text {
+                x: 16px; y: 16px; height: 22px;
+                text: "Frequency (Hz)";
+                color: Theme.dim; font-size: Theme.body;
+            }
+            Text {
+                x: 300px; y: 16px; width: 92px; height: 22px;
+                horizontal-alignment: right;
+                text: "Gain (dB)";
+                color: Theme.dim; font-size: Theme.body;
+            }
+            for f[i] in frequencies: BandSlider {
+                x: 16px; y: 52px + i * 53px; width: 376px; height: 36px;
+                name: f;
+                limit: root.gain-limit;
+                value: root.gains[i];
+                released(v) => { root.gains[i] = v; }
+            }
+        }
+        Text {
+            x: 20px; y: 452px; width: 400px; height: 36px;
+            text: root.connected ? "Save to update this preset on your earbuds." : "Earbuds disconnected";
+            color: Theme.dim; font-size: Theme.body;
+        }
+        for label[i] in ["Cancel", "Save & apply"]: Rectangle {
+            x: 16px + i * 210px; y: 500px; width: 198px; height: 42px;
+            border-radius: 10px;
+            background: button.has-hover ? Theme.line : Theme.surface;
+            Text {
+                text: label; color: i == 1 && root.connected ? Theme.led : Theme.text;
+                font-size: Theme.body; horizontal-alignment: center; vertical-alignment: center;
+            }
+            button := TouchArea {
+                enabled: i == 0 || root.connected;
+                mouse-cursor: pointer;
+                clicked => {
+                    if i == 1 { root.save-eq(); }
+                    root.page = 0;
+                }
+            }
+        }
+    }
+
     // confirmation dialog ---------------------------------------------------
     if dialog-open: Rectangle {
         background: #141312c0;
@@ -587,7 +869,7 @@ export component MainWindow inherits Window {
             key-pressed(e) => {
                 if (e.text == Key.Escape) {
                     root.dialog-open = false;
-                    root.dialog-answered(false);
+                    if root.page != 5 { root.dialog-answered(false); }
                     return accept;
                 }
                 return reject;
@@ -602,14 +884,14 @@ export component MainWindow inherits Window {
                 padding: 20px;
                 spacing: 12px;
                 Text {
-                    text: dialog-title;
+                    text: root.page == 5 ? "Play a loud sound?" : dialog-title;
                     color: Theme.text;
                     font-size: Theme.body;
                     font-family: Theme.font;
                 }
 
                 Text {
-                    text: dialog-text;
+                    text: root.page == 5 ? "The locator gets loud and can damage hearing. Only continue if both earbuds are away from everyone’s ears. Keep them out until the sound stops." : dialog-text;
                     color: Theme.dim;
                     font-size: Theme.body;
                     font-family: Theme.font;
@@ -620,16 +902,25 @@ export component MainWindow inherits Window {
                     alignment: end;
                     spacing: 8px;
                     padding-top: 4px;
-                    for b[i] in ["Yes", "No"]: Rectangle {
-                        width: 76px;
+                    for b[i] in (!root.air6 ? ["Yes", "No"] : root.page == 5 ? ["Cancel", "Play sound"] : ["Cancel", "Continue"]): Rectangle {
+                        width: root.air6 ? 124px : 76px;
                         height: 30px;
                         border-radius: 8px;
                         border-width: 1px;
                         border-color: Theme.line;
                         background: bta.has-hover ? Theme.line : Theme.raised;
-                        Text {
+                        if !root.air6: Text {
                             text: b;
                             color: Theme.text;
+                            font-size: Theme.body;
+                            font-family: Theme.font;
+                        }
+
+                        if root.air6: Text {
+                            text: b;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            color: root.page == 5 && i == 1 ? Theme.amber : Theme.text;
                             font-size: Theme.body;
                             font-family: Theme.font;
                         }
@@ -638,7 +929,9 @@ export component MainWindow inherits Window {
                             mouse-cursor: pointer;
                             clicked => {
                                 root.dialog-open = false;
-                                root.dialog-answered(i == 0);
+                                if root.page == 5 {
+                                    if i == 1 && root.locator-ready { root.locator-request(true); }
+                                } else { root.dialog-answered(root.air6 ? i == 1 : i == 0); }
                             }
                         }
                     }

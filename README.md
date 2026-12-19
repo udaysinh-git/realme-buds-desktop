@@ -1,4 +1,4 @@
-# Unlinked: realme Buds Air7 on Windows, macOS and Linux
+# Unlinked: realme Buds Air6 and Air7 on Windows, macOS and Linux
 
 realme sells earbuds with a dozen settings and gives you exactly one place to change them: an app on
 your phone. Want noise cancelling on while you sit at the laptop the buds are playing from? Unlock the
@@ -10,8 +10,39 @@ Windows it idles at about 8 MB of memory and no CPU.
 
 <img src="docs/screenshots/live-window.png" width="444" alt="The Unlinked window connected to a pair of realme Buds Air7">
 
-Built and tested against the realme Buds Air7 (firmware 1.1.0.66). Other realme and OPPO buds speak
-the same protocol, so some of it may work on them too, but nobody has tried.
+## Buds Air6 support
+
+The standard realme Buds Air6 is detected by its Bluetooth name (Air6 or Air 6).
+Air6 Pro is a different model. On Windows with firmware 1.1.0.71, the Air6 reports
+battery, wear state, ANC mode, EQ selection, custom EQs, switches and touch assignments.
+The case can report an unknown charge while the buds are out. Air6 uses a generated
+silver-and-orange render based on realme's product photos.
+
+Select a saved custom preset, then use **Edit EQ** to adjust its six bands from
+−6 to +6 dB. **Save & apply** writes the preset to the buds. Cancel discards the edits.
+If the Air6 times out while loading the list, firmware 1.1.0.71 still offers Custom1
+and Custom2 by slot number. Retry reads the EQ settings again. Editing requires
+the actual band values from the buds. Dynamic Bass has its own
+switch and one slider from −5 to +5. Game mode is the first tile. To check the seal,
+wear both earbuds, pause playback and open **Earbud fit test**. Start test plays
+a short sound. The test ends on a result, on leaving the screen or after 15 seconds.
+Preset selection, a reversible 1 dB edit and the fit test were checked on Air6 hardware.
+Other setting writes, including bass level and Game mode, remain unverified.
+
+Air6 keeps EQ visible because its switch 0x1D does not establish support for the Air7
+three-band controls. It skips the unanswered band and device-list requests and the
+rejected ANC depth query. Dual connection is unavailable in this profile.
+To run the optional hardware test, connect the Air6, quit other copies of Unlinked and run
+`cargo test live_air6 -- --ignored --nocapture`.
+
+On Windows, **⋯ → Find buds** opens the locator. It asks for confirmation before playing chirps through the Air6 stereo
+output. The sound ramps up over 20 seconds, ends after 30 seconds and leaves
+Windows volume unchanged. Keep both buds away from ears.
+Playback requires fresh wear readings and at least one bud outside the case.
+Stop, Back, closing the window or a reported in-ear event ends playback.
+The native ring command was acknowledged but silent on firmware 1.1.0.71.
+
+The full feature list below describes the Air7 (firmware 1.1.0.66).
 
 ## What it does
 
@@ -220,5 +251,5 @@ firmware. Details and code references are in `FINDINGS.md`.
 
 ## Not affiliated
 
-Not made by or connected to realme or OPPO. The product photos are realme's. It changes settings on your own buds using the same
+Not made by or connected to realme or OPPO. The Air7 product photos are realme's. It changes settings on your own buds using the same
 commands their app sends. Use it at your own risk.

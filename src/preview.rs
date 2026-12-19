@@ -53,6 +53,29 @@ fn states() -> Vec<(&'static str, State)> {
     let s = base_state();
     let mut v = vec![("both_in_ear", s.clone())];
     let mut t = s.clone();
+    t.name = "realme Buds Air6".into();
+    t.firmware = "1.1.0.71".into();
+    t.misc.insert(proto::MISC_DYNAUDIO, true);
+    t.bass = Some(-1);
+    t.touch.insert((1, 0x301), 0x0d);
+    let mut raw = vec![1, 250, 6, 5, 7];
+    raw.extend_from_slice(b"Custom2");
+    raw.push(6);
+    for (hz, gain) in [(62u16, 3), (250, 1), (1000, 0), (4000, 2), (8000, 3), (16000, 1)] {
+        raw.extend_from_slice(&hz.to_le_bytes());
+        raw.push(gain);
+    }
+    t.custom_eqs.insert(5, ("Custom2".into(), raw));
+    t.eq_preset = Some(5);
+    t.preset_read = proto::PresetRead::Received;
+    let mut pending = t.clone();
+    pending.custom_eqs.clear();
+    pending.preset_read = proto::PresetRead::Loading;
+    v.push(("air6_loading", pending.clone()));
+    pending.preset_read = proto::PresetRead::Failed;
+    v.push(("air6_retry", pending));
+    v.push(("air6", t));
+    let mut t = s.clone();
     t.wear = [(1, 0), (2, 0)].into();
     t.battery = [(1, (Some(74), true)), (2, (Some(71), true)), (3, (Some(52), true))].into();
     v.push(("both_in_case_charging", t));
@@ -106,6 +129,11 @@ pub fn run(dir: &Path, scale: f32, no_assets: bool) -> Result<(), String> {
         window.draw_if_needed(|r| {
             r.render(&mut buf, pw as usize);
         });
+        // The first layout positions the EQ indicator and starts its animation.
+        clock.set(clock.get() + Duration::from_secs(1));
+        slint::platform::update_timers_and_animations();
+        window.request_redraw();
+        window.draw_if_needed(|r| { r.render(&mut buf, pw as usize); });
         let path = dir.join(format!("{name}{tag}.png"));
         let (mut br, mut bg, mut bb) = (0u8, 0u8, 0u8);
         let mut rgb = Vec::with_capacity(buf.len() * 3);
@@ -129,6 +157,81 @@ pub fn run(dir: &Path, scale: f32, no_assets: bool) -> Result<(), String> {
         ui.set_wave(view::wave_path_for(&s).into());
         ui.set_page(0);
         shot(name)?;
+        if name == "air6" {
+            // Click the dots and the actual menu row. Never trigger audio in previews.
+            let requests = Rc::new(Cell::new(0));
+            let count = requests.clone();
+            ui.on_find_requested(move || count.set(count.get() + 1));
+            let click = |x, y| {
+                let position = slint::LogicalPosition::new(x, y);
+                let button = slint::platform::PointerEventButton::Left;
+                window.dispatch_event(WindowEvent::PointerPressed { position, button });
+                window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            };
+            let decision = Rc::new(Cell::new(None));
+            let answer = decision.clone();
+            ui.on_dialog_answered(move |yes| answer.set(Some(yes)));
+            let weak = ui.as_weak();
+            ui.on_tile_clicked(move |i| {
+                if view::TILES[i as usize].misc == Some(proto::MISC_HIRES) {
+                    view::warn_hd_sound(&weak.unwrap(), false);
+                }
+            });
+            click(220.0, ui.get_tiles_y() + 24.0);
+            if !ui.get_dialog_open() { return Err("Missing HD sound warning".into()); }
+            shot("air6_hd_warning")?;
+            window.dispatch_event(WindowEvent::KeyPressed { text: slint::platform::Key::Escape.into() });
+            window.dispatch_event(WindowEvent::KeyReleased { text: slint::platform::Key::Escape.into() });
+            if ui.get_dialog_open() || decision.get() != Some(false) {
+                return Err("Escape must cancel the HD sound change".into());
+            }
+            click(410.0, 22.0);
+            shot("air6_more")?;
+            click(340.0, 60.0);
+            if requests.get() != 1 || (ui.get_audio_locator() && ui.get_page() != 5)
+                || ui.get_locating() || ui.get_dialog_open() {
+                return Err("Find buds menu navigation failed".into());
+            }
+            view::open_eq(&ui, &s).unwrap();
+            shot("air6_eq")?;
+            // Exercise the actual slider, its draft model and the Save callback offline.
+            if (scale - 1.0).abs() < f32::EPSILON {
+                use slint::Model;
+                let saved = Rc::new(Cell::new(None));
+                let result = saved.clone();
+                let weak = ui.as_weak();
+                ui.on_save_eq(move || result.set(weak.unwrap().get_gains().row_data(0)));
+                for (x, y) in [(224.0, 126.0), (315.0, 520.0)] {
+                    let position = slint::LogicalPosition::new(x, y);
+                    let button = slint::platform::PointerEventButton::Left;
+                    window.dispatch_event(WindowEvent::PointerPressed { position, button });
+                    window.dispatch_event(WindowEvent::PointerReleased { position, button });
+                }
+                if saved.get() != Some(0) {
+                    return Err(format!("EQ slider save mismatch: {:?}", saved.get()));
+                }
+            }
+            ui.set_page(5);
+            ui.set_locator_ready(true);
+            shot("air6_find")?;
+            ui.invoke_confirm_locator();
+            shot("air6_warning")?;
+            ui.set_dialog_open(false);
+            ui.set_page(4);
+            ui.set_fit_status("Left · Good seal     Right · Good seal".into());
+            shot("air6_fit")?;
+            ui.set_page(1);
+            shot("air6_buttons")?;
+            let entries: Vec<_> = proto::gesture_actions(0x301, true).iter()
+                .map(|&c| view::entry(proto::action_name(c, true).unwrap(), c == 13, true)).collect();
+            ui.set_touch_entries(slint::ModelRc::new(slint::VecModel::from(entries)));
+            let position = slint::LogicalPosition::new(80.0, 277.0);
+            let button = slint::platform::PointerEventButton::Left;
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            shot("air6_menu")?;
+            ui.set_touch_visible(false);
+        }
     }
     let base = base_state();
     view::render(&ui, &base, &mut photos, &extra);
